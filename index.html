@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Travel Time Calculator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
+    <style>
+        #map { 
+            height: 450px; 
+            border-radius: 0.5rem;
+            z-index: 1;
+        }
+        .route-info-card {
+            transition: all 0.3s ease;
+        }
+        .mode-active {
+            background-color: #3b82f6;
+            color: white;
+        }
+        .location-btn {
+            transition: all 0.2s ease;
+        }
+        .location-btn:hover {
+            transform: scale(1.05);
+        }
+        .marker-label {
+            background: white;
+            border-radius: 4px;
+            padding: 4px 8px;
+            font-size: 12px;
+            font-weight: 500;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+        }
+        .loader {
+            border-top-color: #3b82f6;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .step-indicator {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 20px;
+            position: relative;
+        }
+        .step {
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            background-color: #e5e7eb;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            z-index: 2;
+        }
+        .step.active {
+            background-color: #3b82f6;
+            color: white;
+        }
+        .step.completed {
+            background-color: #10b981;
+            color: white;
+        }
+        .step-indicator::before {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 15px;
+            right: 15px;
+            height: 2px;
+            background-color: #e5e7eb;
+            transform: translateY(-50%);
+            z-index: 1;
+        }
+        .search-suggestions {
+            position: absolute;
+            background: white;
+            width: calc(100% - 30px);
+            max-height: 200px;
+            overflow-y: auto;
+            border: 1px solid #d1d5db;
+            border-radius: 0 0 4px 4px;
+            z-index: 1000;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+        .suggestion-item {
+            padding: 8px 12px;
+            cursor: pointer;
+            border-bottom: 1px solid #f3f4f6;
+        }
+        .suggestion-item:hover {
+            background-color: #f9fafb;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen">
+    <div class="container mx-auto px-4 py-8">
+        <header class="text-center mb-8">
+            <h1 class="text-3xl font-bold text-gray-800">Travel Time Calculator</h1>
+            <p class="text-gray-600">Select your location and destination to calculate travel time</p>
+        </header>
+
+        <div class="bg-white rounded-lg shadow-lg p-6 mb-6">
+            <!-- Step Indicator -->
+            <div class="step-indicator">
+                <div class="step active" id="step1">1</div>
+                <div class="step" id="step2">2</div>
+                <div class="step" id="step3">3</div>
+            </div>
+
+            <div id="step1-content">
+                <h2 class="text-xl font-semibold mb-4 text-center">Set Your Current Location</h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Current Location</label>
+                        <div class="flex">
+                            <span class="inline-flex items-center px-3 rounded-l-md border border-r-0 border-gray-300 bg-gray-50 text-gray-500">
+                                <i class="fas fa-location-arrow"></i>
+                            </span>
+                            <input type="text" id="current-location-input" class="flex-1 block w-full rounded-none rounded-r-md border-gray-300 border p-2" placeholder="Your location">
+                            <div id="current-suggestions" class="search-suggestions hidden"></div>
+                        </div>
+                    </div>
+                    
+                    <div class="flex items-end">
+                        <button id="detect-location" class="w-full location-btn flex items-center justify-center px-4 py-2 border border-gray-300 rounded-md bg-blue-50">
+                            <i class="fas fa-crosshairs mr-2 text-blue-500"></i> Detect My Location
+                        </button>
+                    </div>
+                </div>
+                
+                <div class="text-center mt-6">
+                    <button id="to-step2" class="bg-blue-500 hover:bg-blue-600 text-white font-semibold py-2 px-6 rounded-md">
+                        Next <i class="fas fa-arrow-right ml-2"></i>
+                    </button>
+                </div>
+            </div>
+
+            <div id="step2-content" class="hidden">
+                <h2 class="text-xl font-semibold mb-4 text-center">Set Your Destination</h2>
+                <div class="grid grid-cols-1 gap-4 mb-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Destination</label>
+                        <div class="flex">
+                            <span class="inline-flex items-center px-3 rounded-l-md border border-r-0 border-gray-300 bg-gray-50 text-gray-500">
+                                <i class="fas fa-map-marker-alt"></i>
+                            </span>
+                            <input type="text" id="destination-input" class="flex-1 block w-full rounded-none rounded-r-md border-gray-300 border p-2" placeholder="Where to?">
+                            <div id="destination-suggestions" class="search-suggestions hidden"></div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="flex justify-between mt-6">
+                    <button id="to-step1" class="bg-gray-500 hover:bg-gray-600 text-white font-semibold py-2 px-6 rounded-md">
+                        <i class="fas fa-arrow-left mr-2"></i> Back
+                    </button>
+                    <button id="to-step3" class="bg-blue-500 hover:bg-blue-600 text-white font-semibold py-2 px-6 rounded-md">
+                        Next <i class="fas fa-arrow-right ml-2"></i>
+                    </button>
+                </div>
+            </div>
+
+            <div id="step3-content" class="hidden">
+                <h2 class="text-xl font-semibold mb-4 text-center">Calculate Your Route</h2>
+                
+                <div class="flex space-x-4 mb-4">
+                    <button id="mode-drive" class="mode-active flex items-center justify-center px-4 py-2 border border-gray-300 rounded-md w-1/2">
+                        <i class="fas fa-car mr-2"></i> Driving
+                    </button>
+                    <button id="mode-walk" class="flex items-center justify-center px-4 py-2 border border-gray-300 rounded-md w-1/2">
+                        <i class="fas fa-walking mr-2"></i> Walking
+                    </button>
+                </div>
+
+                <div class="mb-4">
+                    <button id="calculate-route" class="w-full bg-blue-500 hover:bg-blue-600 text-white font-semibold py-3 px-4 rounded">
+                        Calculate Route
+                    </button>
+                </div>
+
+                <div class="flex space-x-2">
+                    <button id="reset-app" class="location-btn flex items-center justify-center px-4 py-2 border border-gray-300 rounded-md w-1/2 bg-red-50">
+                        <i class="fas fa-redo-alt mr-2 text-red-500"></i> Start Over
+                    </button>
+                    <button id="edit-destination" class="location-btn flex items-center justify-center px-4 py-2 border border-gray-300 rounded-md w-1/2 bg-yellow-50">
+                        <i class="fas fa-edit mr-2 text-yellow-500"></i> Edit Destination
+                    </button>
+                </div>
+            </div>
+
+            <div class="mt-6">
+                <div id="map"></div>
+                <div class="absolute top-4 right-4 bg-white p-2 rounded-md shadow-md z-10 mt-2">
+                    <p class="text-sm text-gray-600">Click on the map to set locations</p>
+                </div>
+            </div>
+        </div>
+
+        <div id="route-info" class="route-info-card bg-white rounded-lg shadow-lg p-6 opacity-0 mt-6">
+            <div class="flex justify-between items-center mb-4">
+                <h2 class="text-xl font-semibold text-gray-800">Route Information</h2>
+                <div id="travel-mode" class="text-blue-500 font-medium">
+                    <i class="fas fa-car"></i> Driving
+                </div>
+            </div>
+            
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="bg-blue-50 p-4 rounded-lg text-center">
+                    <div class="text-2xl font-bold text-blue-600" id="distance">--</div>
+                    <div class="text-gray-600">Distance</div>
+                </div>
+                
+                <div class="bg-green-50 p-4 rounded-lg text-center">
+                    <div class="text-2xl font-bold text-green-600" id="time">--</div>
+                    <div class="text-gray-600">Travel Time</div>
+                </div>
+                
+                <div class="bg-purple-50 p-4 rounded-lg text-center">
+                    <div class="text-2xl font-bold text-purple-600" id="eta">--</div>
+                    <div class="text-gray-600">Arrival Time</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="mt-8 text-center text-gray-500 text-sm">
+            <p>This is a simplified travel time calculator using OpenStreetMap and Leaflet.js</p>
+        </div>
+    </div>
+
+    <script>
+        // Initialize map
+        const map = L.map('map').setView([40.7128, -74.0060], 13);
+        
+        // Add OpenStreetMap tiles
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+        }).addTo(map);
+
+        // Initialize markers
+        let startMarker = null;
+        let endMarker = null;
+        let routeLine = null;
+
+        // Travel mode (drive or walk)
+        let travelMode = 'drive';
+
+        // Current step
+        let currentStep = 1;
+
+        // Initialize the application
+        function initApp() {
+            updateStepIndicator();
+            setupEventListeners();
+        }
+
+        // Update step indicator
+        function updateStepIndicator() {
+            document.querySelectorAll('.step').forEach((step, index) => {
+                step.classList.remove('active', 'completed');
+                if (index + 1 === currentStep) {
+                    step.classList.add('active');
+                } else if (index + 1 < currentStep) {
+                    step.classList.add('completed');
+                }
+            });
+
+            // Show/hide step content
+            document.querySelectorAll('[id$="-content"]').forEach((content) => {
+                content.classList.add('hidden');
+            });
+            document.getElementById(`step${currentStep}-content`).classList.remove('hidden');
+        }
+
+        // Set up event listeners
+        function setupEventListeners() {
+            // Step navigation
+            document.getElementById('to-step2').addEventListener('click', goToStep2);
+            document.getElementById('to-step1').addEventListener('click', goToStep1);
+            document.getElementById('to-step3').addEventListener('click', goToStep3);
+            
+            // Mode buttons
+            document.getElementById('mode-drive').addEventListener('click', () => setTravelMode('drive'));
+            document.getElementById('mode-walk').addEventListener('click', () => setTravelMode('walk'));
+            
+            // Calculate route
+            document.getElementById('calculate-route').addEventListener('click', calculateRoute);
+            
+            // Reset app
+            document.getElementById('reset-app').addEventListener('click', resetApp);
+            
+            // Edit destination
+            document.getElementById('edit-destination').addEventListener('click', () => {
+                currentStep = 2;
+                updateStepIndicator();
+            });
+            
+            // Detect location
+            document.getElementById('detect-location').addEventListener('click', detectLocation);
+            
+            // Map click event
+            map.on('click', handleMapClick);
+            
+            // Search functionality
+            setupSearchFunctionality();
+        }
+
+        // Set travel mode
+        function setTravelMode(mode) {
+            travelMode = mode;
+            document.getElementById('mode-drive').classList.toggle('mode-active', mode === 'drive');
+            document.getElementById('mode-walk').classList.toggle('mode-active', mode === 'walk');
+            
+            const modeText = mode === 'drive' ? '<i class="fas fa-car"></i> Driving' : '<i class="fas fa-walking"></i> Walking';
+            document.getElementById('travel-mode').innerHTML = modeText;
+            
+            if (startMarker && endMarker) {
+                calculateRoute();
+            }
+        }
+
+        // Go to step 2
+        function goToStep2() {
+            const currentLocation = document.getElementById('current-location-input').value;
+            if (!currentLocation) {
+                alert('Please set your current location first.');
+                return;
+            }
+            
+            currentStep = 2;
+            updateStepIndicator();
+        }
+
+        // Go to step 1
+        function goToStep1() {
+            currentStep = 1;
+            updateStepIndicator();
+        }
+
+        // Go to step 3
+        function goToStep3() {
+            const destination = document.getElementById('destination-input').value;
+            if (!destination) {
+                alert('Please set your destination first.');
+                return;
+            }
+            
+            currentStep = 3;
+            updateStepIndicator();
+        }
+
+        // Reset app
+        function resetApp() {
+            // Clear markers
+            if (startMarker) {
+                map.removeLayer(startMarker);
+                startMarker = null;
+            }
+            if (endMarker) {
+                map.removeLayer(endMarker);
+                endMarker = null;
+            }
+            if (routeLine) {
+                map.removeLayer(routeLine);
+                routeLine = null;
+            }
+            
+            // Clear inputs
+            document.getElementById('current-location-input').value = '';
+            document.getElementById('destination-input').value = '';
+            
+            // Hide route info
+            document.getElementById('route-info').classList.add('opacity-0');
+            document.getElementById('distance').textContent = '--';
+            document.getElementById('time').textContent = '--';
+            document.getElementById('eta').textContent = '--';
+            
+            // Reset to step 1
+            currentStep = 1;
+            updateStepIndicator();
+            
+            // Reset map view
+            map.setView([40.7128, -74.0060], 13);
+        }
+
+        // Detect user's location
+        function detectLocation() {
+            if (navigator.geolocation) {
+                const detectBtn = document.getElementById('detect-location');
+                detectBtn.disabled = true;
+                detectBtn.innerHTML = '<i class="fas fa-spinner loader"></i> Detecting...';
+                
+                navigator.geolocation.getCurrentPosition(
+                    function(position) {
+                        const latlng = [position.coords.latitude, position.coords.longitude];
+                        
+                        // Set start marker
+                        setStartMarker(latlng);
+                        
+                        // Update input field
+                        document.getElementById('current-location-input').value = `${latlng[0].toFixed(4)}, ${latlng[1].toFixed(4)}`;
+                        
+                        // Update map view
+                        map.setView(latlng, 15);
+                        
+                        // Reset button
+                        detectBtn.disabled = false;
+                        detectBtn.innerHTML = '<i class="fas fa-crosshairs mr-2 text-blue-500"></i> Detect My Location';
+                        
+                        // Show success message
+                        alert('Your current location has been set successfully!');
+                    },
+                    function(error) {
+                        alert('Unable to retrieve your location. Please make sure location services are enabled.');
+                        console.error('Geolocation error:', error);
+                        
+                        // Reset button
+                        detectBtn.disabled = false;
+                        detectBtn.innerHTML = '<i class="fas fa-crosshairs mr-2 text-blue-500"></i> Detect My Location';
+                    }
+                );
+            } else {
+                alert('Geolocation is not supported by your browser.');
+            }
+        }
+
+        // Handle map click
+        function handleMapClick(e) {
+            if (currentStep === 1) {
+                // Set start location
+                setStartMarker(e.latlng);
+                document.getElementById('current-location-input').value = `${e.latlng.lat.toFixed(4)}, ${e.latlng.lng.toFixed(4)}`;
+            } else if (currentStep === 2) {
+                // Set destination
+                setEndMarker(e.latlng);
+                document.getElementById('destination-input').value = `${e.latlng.lat.toFixed(4)}, ${e.latlng.lng.toFixed(4)}`;
+            }
+        }
+
+        // Set start marker
+        function setStartMarker(latlng) {
+            if (startMarker) {
+                map.removeLayer(startMarker);
+            }
+            
+            startMarker = L.marker(latlng, {
+                draggable: true,
+                icon: L.divIcon({
+                    className: 'start-marker',
+                    html: '<div class="relative"><i class="fas fa-location-arrow text-blue-500 text-2xl"></i><div class="marker-label">Start</div></div>',
+                    iconSize: [30, 42],
+                    iconAnchor: [15, 42]
+                })
+            }).addTo(map);
+            
+            startMarker.on('dragend', function() {
+                const newLatLng = startMarker.getLatLng();
+                document.getElementById('current-location-input').value = `${newLatLng.lat.toFixed(4)}, ${newLatLng.lng.toFixed(4)}`;
+                if (endMarker) {
+                    calculateRoute();
+                }
+            });
+        }
+
+        // Set end marker
+        function setEndMarker(latlng) {
+            if (endMarker) {
+                map.removeLayer(endMarker);
+            }
+            
+            endMarker = L.marker(latlng, {
+                draggable: true,
+                icon: L.divIcon({
+                    className: 'end-marker',
+                    html: '<div class="relative"><i class="fas fa-map-marker-alt text-red-500 text-2xl"></i><div class="marker-label">Destination</div></div>',
+                    iconSize: [30, 42],
+                    iconAnchor: [15, 42]
+                })
+            }).addTo(map);
+            
+            endMarker.on('dragend', function() {
+                const newLatLng = endMarker.getLatLng();
+                document.getElementById('destination-input').value = `${newLatLng.lat.toFixed(4)}, ${newLatLng.lng.toFixed(4)}`;
+                if (startMarker) {
+                    calculateRoute();
+                }
+            });
+        }
+
+        // Calculate route function
+        function calculateRoute() {
+            if (!startMarker || !endMarker) {
+                alert('Please set both start and destination locations first.');
+                return;
+            }
+            
+            const startPos = startMarker.getLatLng();
+            const endPos = endMarker.getLatLng();
+            
+            // Show loading state
+            const calculateBtn = document.getElementById('calculate-route');
+            calculateBtn.disabled = true;
+            calculateBtn.innerHTML = '<i class="fas fa-spinner loader"></i> Calculating...';
+            
+            // Calculate actual distance between points (in km)
+            const distance = calculateDistance(
+                startPos.lat, startPos.lng,
+                endPos.lat, endPos.lng
+            ).toFixed(1);
+            
+            // Different speeds based on travel mode
+            const speed = travelMode === 'drive' ? 40 : 5; // km/h
+            
+            // Calculate time (distance/speed * 60 minutes)
+            const timeMinutes = Math.round((distance / speed) * 60);
+            
+            // Format time for display
+            let timeDisplay;
+            if (timeMinutes < 60) {
+                timeDisplay = `${timeMinutes} min`;
+            } else {
+                const hours = Math.floor(timeMinutes / 60);
+                const minutes = timeMinutes % 60;
+                timeDisplay = `${hours}h ${minutes > 0 ? `${minutes}min` : ''}`;
+            }
+            
+            // Calculate ETA
+            const now = new Date();
+            now.setMinutes(now.getMinutes() + timeMinutes);
+            const eta = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            
+            // Update UI
+            document.getElementById('distance').textContent = `${distance} km`;
+            document.getElementById('time').textContent = timeDisplay;
+            document.getElementById('eta').textContent = eta;
+            
+            // Show route info card with animation
+            document.getElementById('route-info').classList.remove('opacity-0');
+            
+            // Draw a simulated route on the map
+            drawSimulatedRoute();
+            
+            // Reset button
+            calculateBtn.disabled = false;
+            calculateBtn.textContent = 'Calculate Route';
+        }
+
+        // Draw a simulated route on the map
+        function drawSimulatedRoute() {
+            // Clear previous route if any
+            if (routeLine) {
+                map.removeLayer(routeLine);
+            }
+            
+            // Get marker positions
+            const startPos = startMarker.getLatLng();
+            const endPos = endMarker.getLatLng();
+            
+            // Create a curved line for visual effect
+            const offset = [
+                (endPos.lat - startPos.lat) * 0.3,
+                (endPos.lng - startPos.lng) * 0.3
+            ];
+            
+            // Draw the route
+            routeLine = L.curve([
+                'M', startPos,
+                'Q', L.latLng(
+                    startPos.lat + offset[0],
+                    startPos.lng + offset[1]
+                ),
+                endPos
+            ], {
+                color: travelMode === 'drive' ? '#3b82f6' : '#10b981',
+                weight: 5,
+                opacity: 0.7
+            }).addTo(map);
+            
+            // Adjust map view to show the entire route
+            const bounds = L.latLngBounds([startPos, endPos]);
+            map.fitBounds(bounds, { padding: [50, 50] });
+        }
+
+        // Calculate distance between two coordinates (Haversine formula)
+        function calculateDistance(lat1, lon1, lat2, lon2) {
+            const R = 6371; // Earth's radius in km
+            const dLat = deg2rad(lat2 - lat1);
+            const dLon = deg2rad(lon2 - lon1);
+            const a = 
+                Math.sin(dLat/2) * Math.sin(dLat/2) +
+                Math.cos(deg2rad(lat1)) * Math.cos(deg2rad(lat2)) * 
+                Math.sin(dLon/2) * Math.sin(dLon/2); 
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a)); 
+            const distance = R * c;
+            return distance;
+        }
+
+        function deg2rad(deg) {
+            return deg * (Math.PI/180);
+        }
+
+        // Set up search functionality
+        function setupSearchFunctionality() {
+            const currentInput = document.getElementById('current-location-input');
+            const destinationInput = document.getElementById('destination-input');
+            
+            // Sample locations for demonstration
+            const sampleLocations = [
+                "New York, NY",
+                "Brooklyn Bridge, NY",
+                "Times Square, NY",
+                "Central Park, NY",
+                "Empire State Building, NY",
+                "Statue of Liberty, NY",
+                "Wall Street, NY",
+                "Chinatown, NY",
+                "SoHo, NY",
+                "Greenwich Village, NY"
+            ];
+            
+            currentInput.addEventListener('input', function() {
+                showSuggestions(this, 'current-suggestions');
+            });
+            
+            destinationInput.addEventListener('input', function() {
+                showSuggestions(this, 'destination-suggestions');
+            });
+            
+            function showSuggestions(input, suggestionBoxId) {
+                const value = input.value.toLowerCase();
+                const suggestionBox = document.getElementById(suggestionBoxId);
+                
+                if (value.length < 2) {
+                    suggestionBox.classList.add('hidden');
+                    return;
+                }
+                
+                // Filter sample locations (in a real app, you would use a geocoding service)
+                const filtered = sampleLocations.filter(location => 
+                    location.toLowerCase().includes(value)
+                );
+                
+                if (filtered.length === 0) {
+                    suggestionBox.classList.add('hidden');
+                    return;
+                }
+                
+                // Display suggestions
+                suggestionBox.innerHTML = '';
+                filtered.forEach(location => {
+                    const div = document.createElement('div');
+                    div.className = 'suggestion-item';
+                    div.textContent = location;
+                    div.addEventListener('click', function() {
+                        input.value = location;
+                        suggestionBox.classList.add('hidden');
+                        
+                        // In a real app, you would geocode this location to get coordinates
+                        // For demo purposes, we'll use random coordinates near NYC
+                        const lat = 40.7128 + (Math.random() * 0.05 - 0.025);
+                        const lng = -74.0060 + (Math.random() * 0.05 - 0.025);
+                        
+                        if (input.id === 'current-location-input') {
+                            setStartMarker([lat, lng]);
+                        } else {
+                            setEndMarker([lat, lng]);
+                        }
+                    });
+                    suggestionBox.appendChild(div);
+                });
+                
+                suggestionBox.classList.remove('hidden');
+            }
+            
+            // Hide suggestions when clicking outside
+            document.addEventListener('click', function(e) {
+                if (!currentInput.contains(e.target) && !document.getElementById('current-suggestions').contains(e.target)) {
+                    document.getElementById('current-suggestions').classList.add('hidden');
+                }
+                if (!destinationInput.contains(e.target) && !document.getElementById('destination-suggestions').contains(e.target)) {
+                    document.getElementById('destination-suggestions').classList.add('hidden');
+                }
+            });
+        }
+
+        // Initialize the app
+        window.addEventListener('load', initApp);
+    </script>
+</body>
+</html>
